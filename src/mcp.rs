@@ -5,7 +5,8 @@ use rmcp::{
     ErrorData, Peer, RoleClient, RoleServer, ServerHandler, ServiceExt,
     model::{
         CallToolRequest, CallToolRequestParams, CallToolResponse, CancelledNotificationParam,
-        ClientRequest, ListToolsResult, PaginatedRequestParams, ServerInfo, ServerResult,
+        ClientRequest, ListToolsResult, PaginatedRequestParams, ResultType, ServerConfig,
+        ServerResult,
     },
     service::{PeerRequestOptions, RequestContext, RunningService, ServiceError},
     transport::{
@@ -20,7 +21,7 @@ struct Proxy {
 }
 
 impl ServerHandler for Proxy {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         crate::mcp_info()
     }
 
@@ -29,10 +30,15 @@ impl ServerHandler for Proxy {
         request: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        self.client
+        let mut result = self
+            .client
             .list_tools(request)
             .await
-            .map_err(upstream_error)
+            .map_err(upstream_error)?;
+        // The loopback connection uses initialize, so its complete results
+        // omit resultType. rmcp strips it again for legacy stdio clients.
+        result.result_type.get_or_insert(ResultType::COMPLETE);
+        Ok(result)
     }
 
     async fn call_tool(
@@ -63,7 +69,10 @@ impl ServerHandler for Proxy {
         }
         .map_err(upstream_error)?;
         match response {
-            ServerResult::CallToolResult(result) => Ok(result.into()),
+            ServerResult::CallToolResult(mut result) => {
+                result.result_type.get_or_insert(ResultType::COMPLETE);
+                Ok(result.into())
+            }
             _ => Err(ErrorData::internal_error(
                 "unexpected broker tool response",
                 None,
@@ -119,7 +128,10 @@ mod tests {
         config::AccountRecord,
         context7::{Context7, Request, Upstream},
     };
-    use rmcp::model::{CallToolResult, ErrorCode};
+    use rmcp::{
+        ClientLifecycleMode, ClientServiceExt,
+        model::{CacheScope, CallToolResult, ErrorCode, ProtocolVersion},
+    };
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{
@@ -202,7 +214,9 @@ mod tests {
                     .name,
                 "context7-account-broker"
             );
-            let tools = client.list_all_tools().await.unwrap();
+            let listed = client.list_tools(None).await.unwrap();
+            assert_eq!(listed.result_type, None);
+            let tools = listed.tools;
             assert_eq!(tools.len(), 2);
             assert!(tools.iter().any(|tool| tool.name == "resolve-library-id"));
             assert!(tools.iter().any(|tool| tool.name == "query-docs"));
@@ -218,7 +232,9 @@ mod tests {
                 client.call_tool(request("first")),
                 client.call_tool(request("second"))
             );
-            assert_eq!(first.unwrap().content[0].as_text().unwrap().text, "first");
+            let first = first.unwrap();
+            assert_eq!(first.result_type, None);
+            assert_eq!(first.content[0].as_text().unwrap().text, "first");
             assert_eq!(second.unwrap().content[0].as_text().unwrap().text, "second");
             assert_eq!(calls.load(Ordering::SeqCst), 2);
             let error_result = client
@@ -246,6 +262,32 @@ mod tests {
             ));
             client.cancel().await.unwrap();
             server.waiting().await.unwrap();
+
+            let proxy = Proxy {
+                client: upstream.peer().clone(),
+            };
+            let (client_io, server_io) = tokio::io::duplex(65_536);
+            let server = tokio::spawn(async move { proxy.serve(server_io).await.unwrap() });
+            let client = ()
+                .serve_with_lifecycle(
+                    client_io,
+                    ClientLifecycleMode::Discover {
+                        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+                    },
+                )
+                .await
+                .unwrap();
+            let listed = client.list_tools(None).await.unwrap();
+            assert_eq!(listed.result_type, Some(ResultType::COMPLETE));
+            assert_eq!(listed.ttl_ms, Some(0));
+            assert_eq!(listed.cache_scope, Some(CacheScope::Private));
+            assert_eq!(listed.tools, tools);
+            let result = client.call_tool(request("first")).await.unwrap();
+            assert_eq!(result.result_type, Some(ResultType::COMPLETE));
+            assert_eq!(result.content[0].as_text().unwrap().text, "first");
+            client.cancel().await.unwrap();
+            server.await.unwrap().waiting().await.unwrap();
+
             upstream.cancel().await.unwrap();
             http_server.abort();
             let _ = http_server.await;

@@ -16,7 +16,7 @@ use reqwest::Client;
 use ring::hmac;
 use ring::rand::{SecureRandom, SystemRandom};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerInfo};
+use rmcp::model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::schemars;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::tower::{
@@ -132,13 +132,13 @@ impl McpHandler {
 
 #[tool_handler]
 impl ServerHandler for McpHandler {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         mcp_info()
     }
 }
 
-fn mcp_info() -> ServerInfo {
-    ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+fn mcp_info() -> ServerConfig {
+    ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
         .with_server_info(Implementation::new(
             "context7-account-broker",
             env!("CARGO_PKG_VERSION"),
