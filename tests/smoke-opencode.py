@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -22,7 +23,7 @@ def smoke(tarball):
             **{
                 key: value
                 for key, value in os.environ.items()
-                if not key.startswith("OPENCODE_")
+                if not key.startswith(("OPENCODE_", "GIT_"))
             },
             "HOME": str(root),
             **{
@@ -88,16 +89,21 @@ def smoke(tarball):
 
                 query = urlencode({"location[directory]": project})
 
-                def api(path, method="GET"):
+                def api(path):
                     request = Request(
                         f"{url}{path}?{query}",
                         headers={"Authorization": f"Basic {auth}"},
-                        method=method,
                     )
-                    with urlopen(request, timeout=20) as response:
-                        return json.loads(response.read() or "null")
+                    try:
+                        with urlopen(request, timeout=20) as response:
+                            return json.load(response)
+                    except HTTPError as error:
+                        raise RuntimeError(
+                            f"{path}: HTTP {error.code}: {error.read().decode(errors='replace')}"
+                        ) from error
 
-                api("/api/vcs/init", "POST")
+                # Resolve the location and start its services without changing the repo.
+                api("/api/vcs")
                 deadline = time.monotonic() + 30
                 while True:
                     plugins = api("/api/plugin")["data"]
