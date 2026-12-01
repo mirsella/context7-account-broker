@@ -47,11 +47,11 @@ Add the plugin to `opencode.json`:
 
 ```json
 {
-  "plugin": ["@mirsella/context7-account-broker"]
+  "plugins": ["@mirsella/context7-account-broker"]
 }
 ```
 
-That is the complete OpenCode configuration. Do not add an `mcp.context7-broker` entry: the plugin creates it and refuses to replace an existing entry.
+The plugin registers `mcp.servers.context7-broker` and refuses to replace an existing entry. If you already configure the stdio command manually, you do not need the plugin. OpenCode V1.18.29 and later in the V1 series use `"plugin"` instead of `"plugins"`.
 
 ## Lifecycle
 
@@ -61,6 +61,8 @@ Clients using the same version and XDG configuration/cache directories share the
 
 The `start` command remains available for direct HTTP clients and prints connection JSON. Keep that output private: it includes the broker token.
 Startup makes no Context7 requests. Context7 is contacted only for tool calls and the explicit `status` command.
+
+The running broker reads `accounts.json` for each tool call, including after a call waits for an upstream slot. Adding, removing, or rotating a key does not require restarting. Requests already sent upstream may still finish. If the file is invalid or unreadable, new calls report the error instead of using stale credentials.
 
 ## Commands
 
@@ -89,6 +91,8 @@ The command prints each account's used and total requests, percentage used, bloc
 The npm package contains a static `x86_64-unknown-linux-musl` binary. Each active version runs one current-thread Tokio broker exposing authenticated Streamable HTTP MCP on an OS-assigned loopback port. Each client runs a stdio process backed by the Rust MCP SDK. Requests can overlap; the shared broker limits upstream Context7 REST API calls to four at a time.
 
 The broker provides the canonical `resolve-library-id` and `query-docs` tools. It routes toward account affinity and lower quota use, rotates unknown quota fairly, fails over account-specific `401`, `402`, `403`, and `429` responses, and caps shared endpoint failures at two attempts. Successful results use an account-partitioned disk cache. Identical typed requests share one cancellation-safe in-flight producer.
+
+An upstream attempt has 10 seconds. Queueing, retries, and failover share a 25-second broker deadline, leaving time to return the result through the stdio proxy before the recommended 30-second client timeout.
 
 Default private state:
 

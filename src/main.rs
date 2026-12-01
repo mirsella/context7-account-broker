@@ -223,7 +223,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 async fn serve() -> Result<(), Box<dyn Error>> {
     let runtime_path = config::runtime_path()?;
     config::ensure_private_directory(&runtime_path)?;
-    let startup_lock = open_directory_lock(&runtime_path)?;
+    let startup_lock = config::open_directory_lock(&runtime_path)?;
     startup_lock.lock()?;
     let lock_path = runtime_path.join("broker.lock");
     let broker_lock = open_lock(&lock_path)?;
@@ -234,11 +234,7 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     let address = SocketAddr::from(([127, 0, 0, 1], 0));
     let listener = tokio::net::TcpListener::bind(address).await?;
     let address = listener.local_addr()?;
-    let accounts = config::load_accounts(&config::accounts_path()?)?;
-    if accounts.is_empty() {
-        return Err("No accounts configured. Run accounts add".into());
-    }
-    let broker = Broker::new(accounts, Context7::new()?, cache_path)?;
+    let broker = Broker::new(config::accounts_path()?, Context7::new()?, cache_path)?;
     let state_path = runtime_path.join("broker.json");
     let _ = fs::remove_file(&state_path);
     let token = random_token().map_err(|_| "failed to generate broker token")?;
@@ -311,7 +307,7 @@ async fn start() -> Result<ServerState, Box<dyn Error>> {
     let state_path = runtime_path.join("broker.json");
     let broker_lock_path = runtime_path.join("broker.lock");
     let deadline = tokio::time::Instant::now() + STARTUP_DEADLINE;
-    let lock = open_directory_lock(&runtime_path)?;
+    let lock = config::open_directory_lock(&runtime_path)?;
     loop {
         match lock.try_lock() {
             Ok(()) => break,
@@ -459,13 +455,6 @@ fn open_lock(path: &std::path::Path) -> Result<fs::File, std::io::Error> {
         ));
     }
     Ok(file)
-}
-
-fn open_directory_lock(path: &std::path::Path) -> Result<fs::File, std::io::Error> {
-    fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
 }
 
 fn encode_hex(bytes: &[u8]) -> String {
@@ -637,15 +626,9 @@ mod tests {
         let context7 = Context7::with_sender(|_, _| async {
             Err(context7::Error::Network("unused".to_owned()))
         });
-        let broker = Broker::new(
-            vec![config::AccountRecord {
-                name: "test".to_owned(),
-                api_key: "ctx7sk-test".to_owned(),
-            }],
-            context7,
-            directory.path().join("cache"),
-        )
-        .unwrap();
+        let accounts_path = directory.path().join("config/accounts.json");
+        config::add_account(&accounts_path, "test", "ctx7sk-test").unwrap();
+        let broker = Broker::new(accounts_path, context7, directory.path().join("cache")).unwrap();
         let cancellation = CancellationToken::new();
         let token = "0".repeat(64);
         let app = application(broker, &token, cancellation);

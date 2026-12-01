@@ -1,0 +1,4 @@
+# The OpenCode SDK pins older versions of these development-only dependencies.
+overrides:
+  cross-spawn@7.0.6: 7.1.2
+  glob@13.0.5: 13.0.7

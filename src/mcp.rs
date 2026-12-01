@@ -1,4 +1,4 @@
-use std::{error::Error, time::Duration};
+use std::error::Error;
 
 use reqwest::Client;
 use rmcp::{
@@ -15,6 +15,7 @@ use rmcp::{
 };
 
 use crate::ServerState;
+use crate::broker::PROXY_TIMEOUT;
 
 struct Proxy {
     client: Peer<RoleClient>,
@@ -53,7 +54,7 @@ impl ServerHandler for Proxy {
             .client
             .send_cancellable_request(
                 ClientRequest::CallToolRequest(CallToolRequest::new(request)),
-                PeerRequestOptions::with_timeout(Duration::from_secs(30)),
+                PeerRequestOptions::with_timeout(PROXY_TIMEOUT),
             )
             .await
             .map_err(upstream_error)?;
@@ -92,7 +93,7 @@ async fn connect(state: ServerState) -> Result<RunningService<RoleClient, ()>, B
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(30))
+        .timeout(PROXY_TIMEOUT)
         .build()?;
     let transport = StreamableHttpClientTransport::with_client(
         client,
@@ -125,7 +126,7 @@ mod tests {
     use crate::{
         application,
         broker::Broker,
-        config::AccountRecord,
+        config::add_account,
         context7::{Context7, Request, Upstream},
     };
     use rmcp::{
@@ -138,6 +139,7 @@ mod tests {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+    use std::time::Duration;
     use tokio_util::sync::CancellationToken;
 
     #[tokio::test]
@@ -170,15 +172,10 @@ mod tests {
                     })
                 }
             });
-            let broker = Broker::new(
-                vec![AccountRecord {
-                    name: "test".into(),
-                    api_key: "ctx7sk-test".into(),
-                }],
-                context7,
-                directory.path().to_owned(),
-            )
-            .unwrap();
+            let accounts_path = directory.path().join("config/accounts.json");
+            add_account(&accounts_path, "test", "ctx7sk-test").unwrap();
+            let broker =
+                Broker::new(accounts_path, context7, directory.path().join("cache")).unwrap();
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let state = ServerState {
                 port: listener.local_addr().unwrap().port(),

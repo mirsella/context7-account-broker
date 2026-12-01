@@ -14,23 +14,21 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.14.0
+      - uses: pnpm/action-setup@v6.1.1
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7.1.0
         with:
-          node-version: 24
+          node-version: 26
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@v2.2.0
 
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
 
@@ -55,7 +53,8 @@ jobs:
         run: |
           pnpm build:native
           pnpm stage:native
-          npm pack --ignore-scripts
+          tarball="$(npm pack --ignore-scripts --silent)"
+          npm exec --yes --package=@opencode/cli@2.4.3 -- timeout 60s python3 tests/smoke-opencode.py "$tarball"
 
       - name: Prepare Linux x86_64 assets
         run: |

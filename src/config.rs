@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -49,6 +49,8 @@ pub(crate) fn load_accounts(path: &Path) -> io::Result<Vec<AccountRecord>> {
 }
 
 pub(crate) fn add_account(path: &Path, name: &str, api_key: &str) -> io::Result<()> {
+    let lock = open_directory_lock(ensure_parent(path)?)?;
+    lock.lock()?;
     let mut accounts = load_configured_accounts(path)?;
     accounts.push(AccountRecord {
         name: name.to_owned(),
@@ -58,6 +60,8 @@ pub(crate) fn add_account(path: &Path, name: &str, api_key: &str) -> io::Result<
 }
 
 pub(crate) fn remove_account(path: &Path, name: &str) -> io::Result<()> {
+    let lock = open_directory_lock(ensure_parent(path)?)?;
+    lock.lock()?;
     let mut accounts = load_configured_accounts(path)?;
     let before = accounts.len();
     accounts.retain(|account| account.name != name);
@@ -65,6 +69,13 @@ pub(crate) fn remove_account(path: &Path, name: &str) -> io::Result<()> {
         return Err(io::Error::other(format!("account {name:?} not found")));
     }
     write_accounts(path, &accounts)
+}
+
+pub(crate) fn open_directory_lock(path: &Path) -> io::Result<fs::File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
 }
 
 pub(crate) fn ensure_private_directory(path: &Path) -> io::Result<()> {
@@ -140,12 +151,31 @@ fn accounts_path_from(get: &impl Fn(&str) -> Option<OsString>) -> io::Result<Pat
 
 fn load_configured_accounts(path: &Path) -> io::Result<Vec<AccountRecord>> {
     ensure_parent(path)?;
-    match fs::symlink_metadata(path) {
+    let resolved = match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
-        Ok(_) => ensure_private_file(&fs::canonicalize(path)?, "accounts file")?,
+        Ok(metadata) if metadata.is_symlink() => fs::canonicalize(path)?,
+        Ok(_) => path.to_owned(),
+    };
+    let mut source = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(resolved)?;
+    let metadata = source.metadata()?;
+    if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "accounts file must be an owner-only regular file",
+        ));
     }
-    let file: AccountsFile = serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)?;
+    let mut bytes = Vec::new();
+    source.read_to_end(&mut bytes)?;
+    let file: AccountsFile = serde_json::from_slice(&bytes).map_err(|error| {
+        io::Error::other(format!(
+            "invalid accounts.json at line {}, column {}",
+            error.line(),
+            error.column()
+        ))
+    })?;
     if file.version != 1 {
         return Err(io::Error::other("accounts.json version must be 1"));
     }
@@ -208,19 +238,6 @@ fn ensure_parent(path: &Path) -> io::Result<&Path> {
         .unwrap_or_else(|| Path::new("."));
     ensure_private_directory(parent)?;
     Ok(parent)
-}
-
-fn ensure_private_file(path: &Path, label: &str) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(io::Error::other(format!("{label} must be a regular file")));
-    }
-    if metadata.permissions().mode() & 0o077 != 0 {
-        return Err(io::Error::other(format!(
-            "{label} permissions must be owner-only"
-        )));
-    }
-    Ok(())
 }
 
 fn home_path(

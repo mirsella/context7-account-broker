@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const API_ENDPOINT: &str = "https://context7.com/api";
-const API_TIMEOUT: Duration = Duration::from_secs(60);
+pub(crate) const API_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 const EMPTY_DOCS: &str = "Documentation not found or not finalized for this library. This might have happened because you used an invalid Context7-compatible library ID. To get a valid Context7-compatible library ID, use the 'resolve-library-id' with the package name you wish to retrieve documentation for.";
 
 #[derive(Clone, Debug, Serialize)]
@@ -86,7 +86,7 @@ pub(crate) struct Context7 {
 impl Context7 {
     pub(crate) fn new() -> Result<Self, reqwest::Error> {
         Ok(Self {
-            client: Client::builder().timeout(API_TIMEOUT).build()?,
+            client: Client::builder().timeout(API_ATTEMPT_TIMEOUT).build()?,
             #[cfg(test)]
             sender: None,
         })

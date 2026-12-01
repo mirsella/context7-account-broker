@@ -1,6 +1,6 @@
 [package]
 name = "context7-account-broker"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 license = "MIT"
 description = "Linux x64 Context7 MCP broker with multi-account routing, caching, affinity, and failover."
@@ -21,6 +21,7 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }
 
 [profile.release]
 codegen-units = 1
