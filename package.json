@@ -1,6 +1,6 @@
 {
   "name": "@mirsella/context7-account-broker",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Shared multi-account Context7 MCP for Linux x64",
   "type": "module",
   "exports": {

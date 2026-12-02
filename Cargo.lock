@@ -189,7 +189,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "context7-account-broker"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "axum",
  "futures",

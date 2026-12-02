@@ -196,6 +196,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         Some("mcp") => {
             reject_extra_args(&mut args, "mcp")?;
+            // Stdio clients can outlive the workspace that started them.
+            std::env::set_current_dir("/")?;
             mcp::run(start().await?).await
         }
         Some("__serve") => {
@@ -221,6 +223,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 async fn serve() -> Result<(), Box<dyn Error>> {
+    std::env::set_current_dir("/")?;
     let runtime_path = config::runtime_path()?;
     config::ensure_private_directory(&runtime_path)?;
     let startup_lock = config::open_directory_lock(&runtime_path)?;
